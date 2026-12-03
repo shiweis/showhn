@@ -102,6 +102,8 @@ See [`.env.example`](app/.env.example) for all available options:
 | `SCREENSHOT_TIMEOUT` | `15000` | Screenshot timeout in ms |
 | `GITHUB_TOKEN` | — | GitHub API token (optional, raises rate limit from 60 to 5000 req/hr) |
 | `REMOVED_POST_IDS` | — | HN post ids removed at their author's request, comma-separated; ingest skips them. Set in `.env.local` only |
+| `WORKER_PAGE_LIMIT` | `300` | Seconds a task may spend loading its page before the worker is killed and restarted |
+| `WORKER_JUDGE_LIMIT` | `4500` | Seconds a task may spend being judged before the worker is killed and restarted |
 | `HEALTH_PING_URL` | — | Where the health check reports: the ping address of a Healthchecks.io check or a compatible service. Set in `.env.local` only |
 | `BACKUP_DIR` | `data/backups` | Where the nightly database snapshots go |
 
@@ -130,6 +132,8 @@ Uses the path-portable root [`ecosystem.config.js`](ecosystem.config.js) for PM2
 PM2 keeps each process's output in `~/.pm2/logs/`, and the cron script appends to `logs/` in the repository root. PM2 writes the date, time and UTC offset in front of every worker line (`log_date_format` in the PM2 configuration), and the cron script starts each ingest and index-rebuild run with a dated `[cron]` line. [`deploy/logrotate.conf`](deploy/logrotate.conf) rotates all of these logs once a month, or sooner when one passes 50 MB, and keeps 12 compressed copies; its first lines say how to install it.
 
 Nothing in PM2 or on the site shows when ingest or analysis stops, so `deploy/cron.sh health` checks every half hour and writes one line to `logs/health.log`. It reports a problem when at least 8 of the 10 newest posts older than two hours have no verdict, or when no new post has arrived for six hours. To get an email, create a check at [Healthchecks.io](https://healthchecks.io) or a compatible service, with a period of 30 minutes and a grace time of 1 hour, and put its ping address in `HEALTH_PING_URL`. The service then mails you when the check reports a problem and when the reports stop coming, which also covers the server being down.
+
+The worker has a watchdog on a second thread (`src/lib/task-watchdog.ts`). A page can stop the worker dead inside one task, with PM2 still showing it online, so before each task the worker writes down how long that task may take; when a task runs past its limit the watchdog kills the process, PM2 starts a fresh worker, and the stuck task goes back to the queue until it runs out of attempts. Each kill leaves one line in `logs/worker-watchdog.log`.
 
 `deploy/cron.sh backup` writes a compressed snapshot of the database to `app/data/backups` every night and keeps the newest seven, with one line per run in `logs/backup.log`. It uses SQLite's own backup, so the site and the worker keep running, and it checks the copy before packing it; at 38,000 posts a snapshot is about 100 MB and takes 15 seconds. The snapshots sit on the same disk as the database: they cover a bad migration, a wrong bulk update or a damaged file, not the loss of the disk, so copy the folder somewhere else as well. To restore one, stop the site and the worker, unpack it over the database with `gunzip -c app/data/backups/showhn-<day>.db.gz > app/data/showhn.db`, delete `showhn.db-wal` and `showhn.db-shm` if they exist, and start both again.
 

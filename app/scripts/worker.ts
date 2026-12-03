@@ -16,6 +16,7 @@ import * as schema from "../src/lib/db/schema";
 import { analyzeBatch, analyzePost, buildBatches, tierToPickScore, type BatchPost, type AnalysisResult } from "../src/lib/ai/llm";
 import { fetchPageContent, parseGitHubRepo, fetchGitHubReadme, fetchGitHubMeta } from "../src/lib/fetchers";
 import { installPublicNetworkGuard } from "../src/lib/browser-security";
+import { startTaskWatchdog } from "../src/lib/task-watchdog";
 import { syncPostToFts } from "../src/lib/db/fts";
 import { errorMessage, errorStatus, isResponseFormatFailure } from "../src/lib/ai/failures";
 import { loadScreenshot } from "./lib/screenshot-files";
@@ -76,6 +77,18 @@ const STALE_TIMEOUT = parseInt(
   10
 );
 const STATS_INTERVAL = 60_000; // Log stats every 60s
+
+// How long one task may spend on each part before the watchdog kills the
+// worker so that PM2 starts a fresh one (see src/lib/task-watchdog.ts).
+// Loading a page is held to about a minute and a half by its own timeouts; the
+// longest on record took 102 seconds. The judge call is held by the SDK to
+// three tries of ten minutes, and a failed batch is tried once more post by
+// post, so its limit is only there to end a hang nothing else would.
+const PAGE_LIMIT_SECONDS = parseInt(process.env.WORKER_PAGE_LIMIT || "300", 10);
+const JUDGE_LIMIT_SECONDS = parseInt(process.env.WORKER_JUDGE_LIMIT || "4500", 10);
+const watchdog = startTaskWatchdog({
+  logFile: path.join(process.cwd(), "..", "logs", "worker-watchdog.log"),
+});
 
 let running = true;
 let browser: Browser | null = null;
@@ -185,6 +198,7 @@ async function takeScreenshot(
 // ─── Screenshot-only Task ────────────────────────────────────────────────────
 
 async function processScreenshot(task: schema.TaskQueue): Promise<void> {
+  watchdog.arm(task.id, "page", PAGE_LIMIT_SECONDS);
   const post = db
     .select({ id: schema.posts.id, url: schema.posts.url, status: schema.posts.status })
     .from(schema.posts)
@@ -546,6 +560,7 @@ async function workerLoop(): Promise<void> {
       }
     } finally {
       for (const task of tasks) inFlight.delete(task.id);
+      watchdog.disarm();
     }
   }
 }
@@ -567,6 +582,7 @@ async function processBatch(tasks: schema.TaskQueue[]): Promise<void> {
 
   for (const task of tasks) {
     try {
+      watchdog.arm(task.id, "page", PAGE_LIMIT_SECONDS);
       if (task.type === "process") {
         const post = db
           .select({
@@ -635,6 +651,7 @@ async function processBatch(tasks: schema.TaskQueue[]): Promise<void> {
   console.log(`  [batch] Content fetch phase: ${batchPosts.length} post(s) in ${fetchElapsed}ms`);
 
   // Phase 2: Batch AI analysis with dynamic sizing
+  watchdog.arm(tasks[0].id, "judge", JUDGE_LIMIT_SECONDS);
   const subBatches = buildBatches(batchPosts);
   console.log(`  [batch] Sending ${batchPosts.length} post(s) to AI in ${subBatches.length} sub-batch(es): [${subBatches.map(b => b.length).join(",")}]`);
 
