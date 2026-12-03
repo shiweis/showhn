@@ -17,6 +17,7 @@ import { analyzeBatch, analyzePost, buildBatches, tierToPickScore, type BatchPos
 import { fetchPageContent, parseGitHubRepo, fetchGitHubReadme, fetchGitHubMeta } from "../src/lib/fetchers";
 import { installPublicNetworkGuard } from "../src/lib/browser-security";
 import { startTaskWatchdog } from "../src/lib/task-watchdog";
+import { withDeadline } from "../src/lib/deadline";
 import { syncPostToFts } from "../src/lib/db/fts";
 import { errorMessage, errorStatus, isResponseFormatFailure } from "../src/lib/ai/failures";
 import { loadScreenshot } from "./lib/screenshot-files";
@@ -66,6 +67,12 @@ const SCREENSHOT_TIMEOUT = parseInt(
   process.env.SCREENSHOT_TIMEOUT || "15000",
   10
 );
+// A tab that crashes while its picture is being taken can leave that call
+// without an answer for good: no error, and not Playwright's own 30-second
+// timeout either. It happens when the dead tab's core dump takes seconds to
+// be piped away, which the kernel does wherever core dumps are enabled, and
+// PM2's systemd unit enables them. So the call gets a limit of its own.
+const SCREENSHOT_LIMIT_MS = 45_000;
 const VIEWPORT = { width: 1280, height: 800 };
 const THUMB_WIDTH = 640;
 
@@ -171,11 +178,15 @@ async function takeScreenshot(
     await page.waitForTimeout(1500);
 
     const tmpPng = screenshotPath + ".tmp.png";
-    await page.screenshot({
-      path: tmpPng,
-      type: "png",
-      clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height },
-    });
+    await withDeadline(
+      page.screenshot({
+        path: tmpPng,
+        type: "png",
+        clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height },
+      }),
+      SCREENSHOT_LIMIT_MS,
+      "the screenshot",
+    );
     try {
       await sharp(tmpPng).webp({ quality: 85 }).toFile(screenshotPath);
     } finally {
@@ -324,11 +335,15 @@ async function fetchProcessContent(
     if (!hasExistingScreenshot) {
       try {
         const tmpPng = screenshotPath + ".tmp.png";
-        await page.screenshot({
-          path: tmpPng,
-          type: "png",
-          clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height },
-        });
+        await withDeadline(
+          page.screenshot({
+            path: tmpPng,
+            type: "png",
+            clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height },
+          }),
+          SCREENSHOT_LIMIT_MS,
+          "the screenshot",
+        );
         await sharp(tmpPng).webp({ quality: 85 }).toFile(screenshotPath);
         fs.unlinkSync(tmpPng);
         await generateThumbnail(screenshotPath);
