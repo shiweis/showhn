@@ -207,7 +207,7 @@ export default function AboutPage() {
           HN Showcase is open source, as it always has been.
         </p>
         <a
-          href="https://github.com/InsipidPoint/showhn"
+          href="https://github.com/shiweis/showhn"
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium hover:bg-accent transition-colors"

@@ -119,7 +119,7 @@ export default async function RootLayout({
                     About
                   </Link>
                   <a
-                    href="https://github.com/InsipidPoint/showhn"
+                    href="https://github.com/shiweis/showhn"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="hover:text-primary transition-colors"
