@@ -11,11 +11,15 @@
 # will save the above screenshot to disk in image.jpg file
 #
 
+import os
 import urllib2
+
+# Redacted 2026-12: the key was hardcoded here.
+THUMBALIZR_API_KEY = os.environ.get("THUMBALIZR_API_KEY", "")
 #from gridfs import GridFS
 
 def screenshot(url, width, quality):
-    img_file = urllib2.urlopen("http://api.thumbalizr.com/?url=" + url + "&width=" + str(width) + "&quality=" + str(quality) + "&api_key=212380fdbca6529fc3295bcc4a107ff6")
+    img_file = urllib2.urlopen("http://api.thumbalizr.com/?url=" + url + "&width=" + str(width) + "&quality=" + str(quality) + "&api_key=" + THUMBALIZR_API_KEY)
     return img_file
 
 #began building out a gridFS solution, but 
